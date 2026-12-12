@@ -1,0 +1,15 @@
+{
+  "name": "taigi-ma-eh-thong",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "台語嘛耶通：外籍看護與台灣長輩的 LINE Bot / LIFF 語音溝通工具",
+  "scripts": {
+    "dev": "node --watch src/server.mjs",
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

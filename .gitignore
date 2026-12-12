@@ -1,0 +1,8 @@
+.env
+data/generated/*
+!data/generated/.gitkeep
+public/recordings/*.mp3
+public/recordings/*.wav
+public/recordings/*.m4a
+node_modules/
+.DS_Store

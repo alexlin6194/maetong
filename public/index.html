@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#116149">
+  <title>台語嘛耶通</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand-mark" aria-hidden="true">講</div>
+      <div>
+        <p class="eyebrow">外籍看護 × 台灣長輩</p>
+        <h1>台語嘛耶通</h1>
+      </div>
+    </header>
+
+    <section class="intro" aria-labelledby="intro-title">
+      <p id="intro-title" class="lead">用你熟悉的語言說，幫你變成阿公阿嬤聽得懂的親切台語。</p>
+      <div class="language-hints" aria-label="支援語言">
+        <span>Bahasa Indonesia</span><span>Tiếng Việt</span><span>中文</span>
+      </div>
+    </section>
+
+    <section class="recorder" aria-label="錄音轉台語">
+      <div id="status" class="status" role="status" aria-live="polite">按住下面按鈕開始說話</div>
+      <button id="recordButton" class="record-button" type="button" aria-pressed="false">
+        <span class="mic" aria-hidden="true">●</span>
+        <span id="recordLabel">開始說話</span>
+      </button>
+      <p class="tip">建議說一個完整句子，醫藥資訊請講清楚。</p>
+    </section>
+
+    <section id="result" class="result" hidden aria-labelledby="result-title">
+      <p class="eyebrow">給長輩聽</p>
+      <h2 id="result-title">轉好了</h2>
+      <blockquote id="taigiText"></blockquote>
+      <button id="playButton" class="play-button" type="button">播放慢速大聲版</button>
+      <audio id="audio" preload="auto"></audio>
+      <dl>
+        <div><dt>我聽到</dt><dd id="transcript"></dd></div>
+        <div><dt>華語意思</dt><dd id="backTranslation"></dd></div>
+        <div id="sourceRow"><dt>聲音</dt><dd id="audioSource"></dd></div>
+      </dl>
+      <p id="safetyNote" class="safety" hidden></p>
+      <button id="againButton" class="secondary-button" type="button">再說一句</button>
+    </section>
+
+    <footer>
+      <a id="lineOfficialAccount" class="line-account" href="https://line.me/R/ti/p/@maetong" target="_blank" rel="noopener">LINE 官方帳號 @maetong</a>
+      <p>照護溝通輔助工具，不取代醫療判斷。藥名、劑量與症狀請再次確認。</p>
+    </footer>
+  </main>
+</body>
+</html>
