@@ -6,3 +6,5 @@ public/recordings/*.wav
 public/recordings/*.m4a
 node_modules/
 .DS_Store
+config/invite-codes.json
+data/subscriptions.json
