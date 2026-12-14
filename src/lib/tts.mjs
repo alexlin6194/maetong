@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { mp3DurationMs } from './mp3-duration.mjs';
 
 async function requireAudio(response, label) {
   if (!response.ok) throw new Error(`${label} ${response.status}: ${await response.text()}`);
@@ -75,12 +76,13 @@ export async function resolveAudio({ rewrite, phrases, config, rootDir }) {
   if (phrase) {
     const recordingPath = path.join(rootDir, 'public', phrase.recording.replace(/^\//, ''));
     if (fs.existsSync(recordingPath)) {
-      return { audioUrl: phrase.recording, source: 'human', phraseId: phrase.id };
+      const durationMs = mp3DurationMs(fs.readFileSync(recordingPath));
+      return { audioUrl: phrase.recording, source: 'human', phraseId: phrase.id, durationMs };
     }
   }
 
   const bytes = await synthesize(rewrite.taigiText, config);
   const filename = `${Date.now()}-${crypto.randomUUID()}.mp3`;
   fs.writeFileSync(path.join(rootDir, 'data', 'generated', filename), bytes);
-  return { audioUrl: `/media/${filename}`, source: 'tts', phraseId: phrase?.id || null };
+  return { audioUrl: `/media/${filename}`, source: 'tts', phraseId: phrase?.id || null, durationMs: mp3DurationMs(bytes) };
 }
