@@ -19,7 +19,7 @@ h1 { margin: 0; font-size: clamp(1.7rem, 8vw, 2.35rem); letter-spacing: .02em; }
 .intro { padding: 2.6rem 0 1.6rem; }
 .lead { margin: 0; max-width: 18em; font-size: clamp(1.4rem, 6vw, 2rem); line-height: 1.45; font-weight: 800; }
 .language-hints { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
-.language-hints span { padding: .45rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.7); font-size: .88rem; font-weight: 700; }
+.language-hints button { cursor: pointer; color: var(--ink); padding: .45rem .7rem; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.7); font-size: .88rem; font-weight: 700; }
 .recorder, .result { padding: 1.4rem; border: 1px solid rgba(17,97,73,.17); border-radius: 1.5rem; background: rgba(255,255,255,.82); box-shadow: 0 1.1rem 3rem rgba(21,63,48,.1); backdrop-filter: blur(.6rem); }
 .status { min-height: 1.7rem; margin-bottom: 1.1rem; text-align: center; font-size: 1.08rem; font-weight: 800; }
 button { font: inherit; }
@@ -44,3 +44,5 @@ footer p { margin: .8rem 0 0; }
 .line-account { display: inline-flex; min-height: 2.8rem; align-items: center; padding: .65rem 1rem; border-radius: 999px; color: white; background: #06c755; font-size: .95rem; font-weight: 900; text-decoration: none; }
 @media (min-width: 42rem) { .shell { padding-inline: 2rem; } .recorder, .result { padding: 2rem; } }
 @media (prefers-reduced-motion: no-preference) { .record-button, .play-button { transition: transform .15s ease, box-shadow .15s ease, background .15s ease; } }
+
+.language-hints button.active { background: var(--green); color: white; border-color: var(--green); }

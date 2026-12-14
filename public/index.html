@@ -7,6 +7,7 @@
   <title>台語嘛耶通</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -14,45 +15,49 @@
     <header>
       <div class="brand-mark" aria-hidden="true">講</div>
       <div>
-        <p class="eyebrow">外籍看護 × 台灣長輩</p>
+        <p class="eyebrow" data-i18n="eyebrow">外籍看護 × 台灣長輩</p>
         <h1>台語嘛耶通</h1>
       </div>
     </header>
 
     <section class="intro" aria-labelledby="intro-title">
-      <p id="intro-title" class="lead">用你熟悉的語言說，幫你變成阿公阿嬤聽得懂的親切台語。</p>
-      <div class="language-hints" aria-label="支援語言">
-        <span>Bahasa Indonesia</span><span>Tiếng Việt</span><span>中文</span>
+      <p id="intro-title" class="lead" data-i18n="lead">用你熟悉的語言說，幫你變成阿公阿嬤聽得懂的親切台語。</p>
+      <div class="language-hints direction-hints" role="group" aria-label="Direction">
+        <button type="button" data-dir="elder" data-i18n="dirToElder">我說給阿公阿嬤聽</button><button type="button" data-dir="reverse" data-i18n="dirToMe">阿公阿嬤說給我聽</button>
       </div>
+      <div class="language-hints"><select id="langSelect" aria-label="Language" style="padding:10px 14px;border-radius:999px;border:1px solid #ccc;font-size:16px"><option value="zh">中文</option><option value="id">Bahasa Indonesia</option><option value="vi">Tiếng Việt</option><option value="th">ภาษาไทย</option><option value="en">English</option><option value="tl">Filipino (Tagalog)</option><option value="my">မြန်မာ (Burmese)</option><option value="km">ខ្មែរ (Khmer)</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="ms">Bahasa Melayu</option><option value="hi">हिन्दी</option><option value="ne">नेपाली</option><option value="si">සිංහල</option><option value="bn">বাংলা</option><option value="ur">اردو</option></select></div>
     </section>
 
     <section class="recorder" aria-label="錄音轉台語">
-      <div id="status" class="status" role="status" aria-live="polite">按住下面按鈕開始說話</div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
       <button id="recordButton" class="record-button" type="button" aria-pressed="false">
         <span class="mic" aria-hidden="true">●</span>
-        <span id="recordLabel">開始說話</span>
+        <span id="recordLabel"></span>
       </button>
-      <p class="tip">建議說一個完整句子，醫藥資訊請講清楚。</p>
+      <p class="tip" data-i18n="tip">建議說一個完整句子，醫藥資訊請講清楚。</p>
     </section>
 
     <section id="result" class="result" hidden aria-labelledby="result-title">
-      <p class="eyebrow">給長輩聽</p>
-      <h2 id="result-title">轉好了</h2>
+      <p class="eyebrow" id="resultEyebrow">給長輩聽</p>
+      <h2 id="result-title" data-i18n="done">轉好了</h2>
       <blockquote id="taigiText"></blockquote>
-      <button id="playButton" class="play-button" type="button">播放慢速大聲版</button>
+      <button id="playButton" class="play-button" type="button" data-i18n="play">播放慢速大聲版</button>
       <audio id="audio" preload="auto"></audio>
       <dl>
-        <div><dt>我聽到</dt><dd id="transcript"></dd></div>
-        <div><dt>華語意思</dt><dd id="backTranslation"></dd></div>
-        <div id="sourceRow"><dt>聲音</dt><dd id="audioSource"></dd></div>
+        <div><dt data-i18n="heard">我聽到</dt><dd id="transcript"></dd></div>
+        <div><dt data-i18n="meaning">華語意思</dt><dd id="backTranslation"></dd></div>
+        <div id="sourceRow"><dt data-i18n="voice">聲音</dt><dd id="audioSource"></dd></div>
       </dl>
       <p id="safetyNote" class="safety" hidden></p>
-      <button id="againButton" class="secondary-button" type="button">再說一句</button>
+      <button id="copyButton" class="secondary-button" type="button" data-i18n="copy">複製這句</button>
+      <button id="againButton" class="secondary-button" type="button" data-i18n="again">再說一句</button>
     </section>
 
+    <p id="caregiverBadge" hidden></p><section class="result" id="familySection"><h2>家庭方案</h2><p id="planStatus">免費版</p><input id="inviteCode" placeholder="輸入家庭邀請碼" style="width:100%;padding:12px;border-radius:12px;border:1px solid #ccc"><button id="redeemButton" class="secondary-button" type="button">綁定邀請碼</button><button id="inviteQrButton" class="secondary-button">產生給看護掃的 QR Code</button><div id="inviteQr"></div><div id="memberList"></div></section>
+    <section id="history" class="result" hidden><h2 data-i18n="history">最近翻譯</h2><div id="historyList"></div></section>
     <footer>
       <a id="lineOfficialAccount" class="line-account" href="https://line.me/R/ti/p/@maetong" target="_blank" rel="noopener">LINE 官方帳號 @maetong</a>
-      <p>照護溝通輔助工具，不取代醫療判斷。藥名、劑量與症狀請再次確認。</p>
+      <p data-i18n="footer">照護溝通輔助工具，不取代醫療判斷。藥名、劑量與症狀請再次確認。</p>
     </footer>
   </main>
 </body>
