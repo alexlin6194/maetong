@@ -6,8 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { loadEnv, getConfig } from './lib/env.mjs';
 import { readRequestBody, parseMultipart } from './lib/multipart.mjs';
 import { convertSpeech, convertTranscript, convertReverseSpeech } from './lib/converter.mjs';
-import { createStore } from './lib/subscription.mjs';
-import { verifyLineSignature, getMessageContent, replyMessage } from './lib/line.mjs';
+import { createStore, PLANS } from './lib/subscription.mjs';
+import { verifyLineSignature, getMessageContent, replyMessage, pushMessage } from './lib/line.mjs';
+import { APP_VERSION } from './lib/version.mjs';
+import { createNewebPay } from './lib/newebpay.mjs';
+import { createEzPayInvoice } from './lib/ezpay-invoice.mjs';
+import { createBilling } from './lib/billing.mjs';
+import { createDatabase } from './lib/db.mjs';
+import { createAdminHandler, createInstitutionInquiryHandler } from './lib/admin.mjs';
+import { fetchWithTimeout } from './lib/http.mjs';
+import { cleanupGeneratedAudio } from './lib/tts.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 loadEnv(path.join(rootDir, '.env'));
@@ -15,7 +23,31 @@ const config = getConfig();
 const mountPath = config.publicBaseUrl ? new URL(config.publicBaseUrl).pathname.replace(/\/$/, '') : '';
 const phrases = JSON.parse(fs.readFileSync(path.join(rootDir, 'config', 'phrases.json'), 'utf8'));
 const context = { rootDir, config, phrases };
-const store = createStore(rootDir);
+const db = createDatabase();
+const store = createStore(rootDir, { db });
+const newebpay = createNewebPay({
+  env: config.newebpayEnv,
+  merchantId: config.newebpayMerchantId,
+  hashKey: config.newebpayHashKey,
+  hashIv: config.newebpayHashIv
+});
+const ezpay = createEzPayInvoice({
+  env: config.ezpayInvoiceEnv,
+  merchantId: config.ezpayInvoiceMerchantId,
+  hashKey: config.ezpayInvoiceHashKey,
+  hashIv: config.ezpayInvoiceHashIv
+});
+const billing = createBilling({
+  rootDir, store, newebpay, ezpay, publicBaseUrl: config.publicBaseUrl, db,
+  // 付款失敗用 LINE push 通知付款人；無 token 時靜默略過（billing 會記錄）。
+  notifyPaymentFailure: async order => {
+    if (!config.lineAccessToken) throw new Error('LINE access token 未設定');
+    await pushMessage(order.userId, [{
+      type: 'text',
+      text: `台語嘛耶通付款未成功（${order.lastFailure?.message || order.lastFailure?.status || '授權失敗'}）。請確認信用卡狀態，或重新訂閱；需要協助請回覆此訊息。`
+    }], config.lineAccessToken);
+  }
+});
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -83,14 +115,15 @@ async function verifiedUserId(request) {
   const cached = tokenCache.get(key);
   if (cached && cached.until > Date.now()) return cached.userId;
   try {
-    const verify = await fetch(
-      `https://api.line.me/oauth2/v2.1/verify?access_token=${encodeURIComponent(token)}`
+    const verify = await fetchWithTimeout(
+      `https://api.line.me/oauth2/v2.1/verify?access_token=${encodeURIComponent(token)}`,
+      {}, { timeoutMs: 10000, label: 'LINE' }
     ).then(r => (r.ok ? r.json() : null));
     const channelId = (config.liffId || '').split('-')[0];
     if (!verify || verify.client_id !== channelId || !(verify.expires_in > 0)) return null;
-    const profile = await fetch('https://api.line.me/v2/profile', {
+    const profile = await fetchWithTimeout('https://api.line.me/v2/profile', {
       headers: { authorization: `Bearer ${token}` }
-    }).then(r => (r.ok ? r.json() : null));
+    }, { timeoutMs: 10000, label: 'LINE' }).then(r => (r.ok ? r.json() : null));
     if (!profile?.userId) return null;
     // The page polls plan/members every few seconds; cache briefly so we do
     // not call LINE twice per poll.
@@ -115,6 +148,13 @@ function rateLimited(request, bucket, limit, windowMs) {
   return hits.length > limit;
 }
 
+const handleAdmin = createAdminHandler({
+  store, token: config.adminToken, json, readBody: readRequestBody, rateLimited, db, billing
+});
+const handleInstitutionInquiry = createInstitutionInquiryHandler({
+  store, json, readBody: readRequestBody, rateLimited
+});
+
 async function handleConvert(request, response) {
   const body = await readRequestBody(request, config.maxAudioBytes + 1024 * 1024);
   const parts = parseMultipart(body, request.headers['content-type']);
@@ -132,13 +172,28 @@ async function handleConvert(request, response) {
     return json(response, 429, { error: '使用太頻繁，請稍後再試' });
   }
   const usage = store.consume(userId);
-  if (!usage.ok) return json(response, 402, { error: '本月免費額度已用完，請輸入家庭邀請碼', plan: usage });
-  if (field('direction') === 'reverse') {
-    const lang = ['zh','id','vi','th','en','tl','my','km','ja','ko','ms','hi','ne','si','bn','ur'].includes(field('lang')) ? field('lang') : 'id';
-    return json(response, 200, { ...(await convertReverseSpeech(audioInput, lang, context)), plan: usage });
+  if (!usage.ok) return json(response, 402, { error: '額度已用完，請訂閱家庭方案或輸入家庭邀請碼', plan: usage });
+  const { consumption, ...plan } = usage;
+  try {
+    if (field('direction') === 'reverse') {
+      const lang = ['zh','id','vi','th','en','tl','my','km','ja','ko','ms','hi','ne','si','bn','ur'].includes(field('lang')) ? field('lang') : 'id';
+      const result = await convertReverseSpeech(audioInput, lang, context);
+      store.recordTranslation(userId, {
+        direction: 'reverse', lang, sourceText: result.transcript, translatedText: result.translatedText
+      });
+      return json(response, 200, { ...result, plan });
+    }
+    const result = await convertSpeech(audioInput, context);
+    store.recordTranslation(userId, {
+      direction: 'elder', lang: field('lang') || '', sourceText: result.transcript,
+      translatedText: result.taigiText, audioUrl: result.audioUrl
+    });
+    json(response, 200, { ...result, plan, audioUrl: publicUrl(result.audioUrl), playbackRate: config.ttsSpeed, volumeGainDb: config.ttsVolumeGainDb });
+  } catch (error) {
+    // 翻譯失敗不扣句：退回剛扣的一句再往上拋。
+    store.refund(consumption);
+    throw error;
   }
-  const result = await convertSpeech(audioInput, context);
-  json(response, 200, { ...result, plan: usage, audioUrl: publicUrl(result.audioUrl), playbackRate: config.ttsSpeed, volumeGainDb: config.ttsVolumeGainDb });
 }
 
 const seenLineEvents = new Set();
@@ -153,13 +208,15 @@ async function processLineEvent(event) {
     seenLineEvents.add(eventKey);
     if (seenLineEvents.size > 1000) seenLineEvents.clear();
   }
+  let consumption = null;
   try {
     if (event.message.type === 'audio' || event.message.type === 'text') {
       const usage = store.consume(event.source?.userId);
+      consumption = usage.consumption || null;
       if (!usage.ok) {
         await replyMessage(event.replyToken, [{
           type: 'text',
-          text: '這個月免費額度用完了。點下方「開始翻譯」綁定家庭方案，就能繼續使用。'
+          text: '額度用完了。點下方「開始翻譯」訂閱家庭方案，或綁定家人給的邀請碼，就能繼續使用。'
         }], config.lineAccessToken);
         return;
       }
@@ -175,6 +232,12 @@ async function processLineEvent(event) {
       return;
     }
 
+    if (event.source?.userId) {
+      store.recordTranslation(event.source.userId, {
+        direction: 'elder', lang: '', sourceText: result.transcript,
+        translatedText: result.taigiText, audioUrl: result.audioUrl
+      });
+    }
     const note = result.safetyNote ? `\n\n⚠️ ${result.safetyNote}` : '';
     const messages = [{
       type: 'text',
@@ -188,8 +251,10 @@ async function processLineEvent(event) {
     }
     await replyMessage(event.replyToken, messages, config.lineAccessToken);
   } catch (error) {
+    if (consumption) store.refund(consumption);
     console.error('LINE event failed', error);
-    await replyMessage(event.replyToken, [{ type: 'text', text: `這擺聽無清楚，麻煩閣講一擺。\n（${error.message}）` }], config.lineAccessToken).catch(console.error);
+    const detail = error.expose ? `\n（${error.message}）` : '';
+    await replyMessage(event.replyToken, [{ type: 'text', text: `這擺聽無清楚，麻煩閣講一擺。${detail}` }], config.lineAccessToken).catch(console.error);
   }
 }
 
@@ -204,16 +269,90 @@ async function route(request, response) {
     url.pathname = url.pathname.slice(mountPath.length);
   }
   if (request.method === 'GET' && url.pathname === '/health') {
-    return json(response, 200, { ok: true, service: '台語嘛耶通', phrases: phrases.length, ttsProvider: config.ttsProvider });
+    // 只回狀態旗標，不回 host/帳號/金鑰等設定內容。
+    const dbStatus = db.status ? db.status() : { configured: false, connected: false };
+    const dbOk = !dbStatus.configured || dbStatus.connected;
+    return json(response, dbOk ? 200 : 503, {
+      ok: dbOk,
+      degraded: !newebpay.enabled || !ezpay.enabled || !dbOk,
+      service: '台語嘛耶通',
+      version: APP_VERSION,
+      phrases: phrases.length,
+      ttsProvider: config.ttsProvider,
+      paymentEnabled: newebpay.enabled,
+      invoiceEnabled: ezpay.enabled,
+      db: {
+        configured: Boolean(dbStatus.configured),
+        connected: Boolean(dbStatus.connected),
+        lastWriteAt: dbStatus.lastWriteAt || null,
+        hasWriteError: Boolean(dbStatus.lastWriteError)
+      }
+    });
   }
   if (request.method === 'GET' && url.pathname === '/api/config') {
-    return json(response, 200, { liffId: config.liffId, lineOfficialAccountId: config.lineOfficialAccountId, maxAudioBytes: config.maxAudioBytes, playbackRate: config.ttsSpeed, volumeGainDb: config.ttsVolumeGainDb });
+    return json(response, 200, { liffId: config.liffId, lineOfficialAccountId: config.lineOfficialAccountId, maxAudioBytes: config.maxAudioBytes, playbackRate: config.ttsSpeed, volumeGainDb: config.ttsVolumeGainDb, paymentEnabled: newebpay.enabled, plans: PLANS, version: APP_VERSION });
   }
+  // 藍新回呼不帶 LIFF token，靠 AES 解密成功 + 商店代號比對驗證來源。
+  if (request.method === 'GET' && url.pathname === '/api/payment/return') {
+    response.writeHead(303, { location: `${mountPath}/` });
+    return response.end();
+  }
+  if (request.method === 'GET' && url.pathname === '/api/payment/notify') {
+    response.writeHead(200, { 'content-type': 'text/plain' });
+    return response.end('OK');
+  }
+  if (request.method === 'POST' && ['/api/payment/notify', '/api/payment/return'].includes(url.pathname)) {
+    const rawBody = await readRequestBody(request, 65536);
+    let fields;
+    if ((request.headers['content-type'] || '').includes('multipart/form-data')) {
+      fields = Object.fromEntries(parseMultipart(rawBody, request.headers['content-type'])
+        .map(part => [part.name, part.data.toString('utf8')]));
+    } else {
+      fields = Object.fromEntries(new URLSearchParams(rawBody.toString('utf8')));
+    }
+    try {
+      const payload = newebpay.parsePeriodResult(fields);
+      await billing.handlePeriodPayload(payload);
+    } catch (error) {
+      console.error('NewebPay callback failed', error.message);
+      if (url.pathname === '/api/payment/notify') {
+        return json(response, 400, { error: '回傳驗證失敗' });
+      }
+    }
+    if (url.pathname === '/api/payment/return') {
+      response.writeHead(303, { location: `${mountPath}/` });
+      return response.end();
+    }
+    response.writeHead(200, { 'content-type': 'text/plain' });
+    return response.end('OK');
+  }
+  // 管理後台：頁面不需 LINE 登入，API 以管理人員 session 或
+  // ADMIN_TOKEN 認證；兩者皆未設定時後台完全停用（404）。
+  if (request.method === 'GET' && ['/admin', '/admin.html'].includes(url.pathname)) {
+    if (!config.adminToken && !store.adminHasUsers()) return json(response, 404, { error: '找不到檔案' });
+    return serveFile(request, response, path.join(rootDir, 'public'), 'admin.html');
+  }
+  if (await handleAdmin(request, response, url)) return;
+  // 機構洽詢公開送出，不需 LINE 登入（須在下方 LINE 身分驗證之前）。
+  if (await handleInstitutionInquiry(request, response, url)) return;
   if (url.pathname.startsWith('/api/') && url.pathname !== '/api/config' && url.pathname !== '/api/convert') {
     const userId = await verifiedUserId(request);
     if (!userId) return json(response, 401, { error: '請在 LINE 裡開啟台語嘛耶通再使用' });
     if (request.method === 'GET' && url.pathname === '/api/plan') return json(response, 200, store.status(userId));
     if (request.method === 'GET' && url.pathname === '/api/members') return json(response, 200, { ok: true, members: store.members(userId) });
+    if (request.method === 'GET' && url.pathname === '/api/history') {
+      return json(response, 200, { ok: true, history: store.history(userId) });
+    }
+    if (url.pathname === '/api/favorites' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+      if (request.method === 'GET') {
+        const r = store.listFavorites(userId);
+        return json(response, r.ok ? 200 : (r.status || 400), r);
+      }
+      const body = await readRequestBody(request, 65536);
+      const data = JSON.parse(body.toString('utf8') || '{}');
+      const r = request.method === 'POST' ? store.addFavorite(userId, data) : store.deleteFavorite(userId, data.id);
+      return json(response, r.ok ? 200 : (r.status || 400), r);
+    }
     if (request.method === 'POST' && ['/api/invite', '/api/unbind', '/api/redeem'].includes(url.pathname)) {
       if (url.pathname === '/api/redeem' && rateLimited(request, 'redeem', 20, 60 * 60 * 1000)) {
         return json(response, 429, { error: '嘗試太多次，請稍後再試' });
@@ -224,6 +363,36 @@ async function route(request, response) {
         : url.pathname === '/api/unbind' ? store.unbind(userId, data.memberId)
         : store.redeem(userId, data.code);
       return json(response, r.ok ? 200 : 400, r);
+    }
+    if (request.method === 'POST' && url.pathname === '/api/subscribe') {
+      if (rateLimited(request, 'subscribe', 20, 60 * 60 * 1000)) {
+        return json(response, 429, { error: '嘗試太多次，請稍後再試' });
+      }
+      if (!config.publicBaseUrl) {
+        return json(response, 503, { error: '伺服器未設定 PUBLIC_BASE_URL，付款功能停用中' });
+      }
+      const body = await readRequestBody(request, 65536);
+      const data = JSON.parse(body.toString('utf8') || '{}');
+      try {
+        const r = billing.createOrder(userId, data);
+        return json(response, r.ok ? 200 : 400, r);
+      } catch (error) {
+        console.error('subscribe failed', error);
+        return json(response, error.statusCode || 500, {
+          error: error.expose || error.statusCode < 500 ? error.message : '建立訂閱失敗，請稍後再試'
+        });
+      }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/subscription/cancel') {
+      try {
+        const r = await billing.cancelSubscription(userId);
+        return json(response, r.ok ? 200 : 400, r);
+      } catch (error) {
+        console.error('cancel subscription failed', error);
+        return json(response, error.statusCode || 502, {
+          error: error.expose || error.statusCode < 500 ? error.message : '取消訂閱失敗，請稍後再試'
+        });
+      }
     }
     return json(response, 404, { error: '找不到路由' });
   }
@@ -251,13 +420,62 @@ async function route(request, response) {
   json(response, 404, { error: '找不到路由' });
 }
 
+// 安全標頭：CSP 允許 LIFF SDK、QRCode CDN、後台 inline script/style
+// 與藍新付款表單導向，不允許其他外部 script/object。
+const SECURITY_HEADERS = {
+  'content-security-policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://static.line-scdn.net https://cdnjs.cloudflare.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob:",
+    "connect-src 'self' https://api.line.me https://*.line.me https://*.line-scdn.net",
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://core.newebpay.com https://ccore.newebpay.com"
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), geolocation=(), microphone=(self)'
+};
+
 const server = http.createServer((request, response) => {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    response.setHeader(name, value);
+  }
   route(request, response).catch(error => {
     console.error(error);
-    if (!response.headersSent) json(response, error.statusCode || 500, { error: error.message || '伺服器錯誤' });
-    else response.end();
+    if (!response.headersSent) {
+      const status = error.statusCode || 500;
+      json(response, status, {
+        error: error.expose || status < 500 ? error.message : '伺服器錯誤，請稍後再試'
+      });
+    } else response.end();
   });
 });
+
+// DB 啟用時先載入快照（或將 JSON 匯入 DB）再開始接請求；
+// 未啟用或 DB 連不上時 init() 會退回 JSON，不阻擋啟動。
+await Promise.all([store.init(), billing.init()]);
+
+// pending 發票自動重試（ezPay 合約啟用後自動補開，不必人工盯）。
+billing.startInvoiceRetryScheduler({ intervalMs: config.invoiceRetryIntervalMs });
+
+// 產生音檔到期清理：啟動時與每日跑一次，跳過仍被紀錄/收藏引用的檔案。
+const cleanGeneratedAudio = () => {
+  try {
+    const removed = cleanupGeneratedAudio(rootDir, {
+      maxAgeMs: config.generatedAudioTtlDays * 24 * 60 * 60 * 1000,
+      keep: store.referencedAudioFiles()
+    });
+    if (removed) console.log(`[audio] 清理過期產生音檔 ${removed} 個`);
+  } catch (error) {
+    console.error('[audio] 清理產生音檔失敗：', error.message);
+  }
+};
+cleanGeneratedAudio();
+setInterval(cleanGeneratedAudio, 24 * 60 * 60 * 1000).unref?.();
 
 server.listen(config.port, () => {
   console.log(`台語嘛耶通：http://localhost:${config.port}`);
