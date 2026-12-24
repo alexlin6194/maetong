@@ -1,9 +1,11 @@
+import { fetchWithTimeout, upstreamError } from './http.mjs';
+
 function authHeaders(apiKey) {
   return { Authorization: `Bearer ${apiKey}` };
 }
 
 async function requireOk(response, label) {
-  if (!response.ok) throw new Error(`${label} ${response.status}: ${await response.text()}`);
+  if (!response.ok) throw await upstreamError(response, label);
   return response;
 }
 
@@ -33,9 +35,9 @@ export async function transcribeAudio({ bytes, filename, contentType }, config, 
     ? '台灣長輩對外籍看護說的台語或華語照護短句，可能台語華語混雜。常見說法：我欲食飯。我腹肚枵。規身軀痠痛。愛去便所。毋免啦。慢慢仔來。猴仔啊，你好。猴仔，食飽未？'
     : '外籍看護對台灣長輩說的照護短句，可能是印尼文、越南文或華語。常見說法：阿嬤，吃飯了。阿嬤，慢慢吃。阿公，喝水。Nek, waktunya makan. Nenek, makan dulu. Pelan-pelan saja. Minum air dulu. Bà ơi, ăn cơm thôi.');
   async function recognize() {
-    const response = await fetch(`${config.openaiBaseUrl}/v1/audio/transcriptions`, {
+    const response = await fetchWithTimeout(`${config.openaiBaseUrl}/v1/audio/transcriptions`, {
       method: 'POST', headers: authHeaders(config.openaiApiKey), body: form
-    });
+    }, { timeoutMs: 30000, label: '語音辨識' });
     const payload = await (await requireOk(response, 'STT')).json();
     return String(payload.text || '').trim();
   }
@@ -66,7 +68,10 @@ function buildSystemPrompt(phraseCatalog) {
 9. 華語回譯忠實呈現原意。原句辨識不清、疑似亂碼，或語意不足時，taigiText 留空、phraseId 為 null，不要猜照護場景。
 10. 「什麼」一律寫「啥咪」，不要寫「啥物」：TTS 唸「物」會唸錯音，長輩聽不懂。
 11. 「小心」一律寫「愛注意」，不要寫「小心」也不要寫「細膩」：TTS 唸「小」和「細」都會唸錯音（細膩被唸成像「幼稚」），長輩聽不懂；「愛注意」長輩口語常用、TTS 唸得準。
-12. 「胡蘿蔔」一律寫「紅菜頭」，不要寫「紅蘿蔔」或「胡蘿蔔」；「白蘿蔔」一律寫「白菜頭」，不要寫「白蘿蔔」：長輩口語講「紅菜頭」「白菜頭」。
+12. 時態不可搞錯：「準備／要／快要／正要」做某事是還沒做，用「欲／準備欲／拄欲」，絕不可翻成已經做完；「已經／吃完了／做完了」才是完成，用「矣／好矣／食飽矣」。例：「我也準備吃飯了」→「我嘛準備欲食飯矣。」（還沒吃）不可翻成「我食飽矣」（已吃完）；「我已經吃完飯了」→「我食飽矣。」
+14. 「回家」一律寫「轉去厝」，不要寫「回家」：TTS 唸「回家」會唸成客家話腔，長輩聽不懂；「轉去厝」是長輩口語。例：「我要回家了」→「我欲轉去厝矣。」
+13. 「胡蘿蔔」一律寫「紅菜頭」，不要寫「紅蘿蔔」或「胡蘿蔔」；「白蘿蔔」一律寫「白菜頭」，不要寫「白蘿蔔」：長輩口語講「紅菜頭」「白菜頭」。
+15. 「洗澡」一律寫「洗身軀」，不要寫「洗澡」：長輩口語講「洗身軀」（sé sing-khu）。「現在」寫「這馬」，「帶（人）去」寫「𤆬去」。例：「阿公，我現在帶你去洗澡。」→「阿公，我這馬𤆬你去洗身軀。」
 
 意圖校對例（注意陳述與問句、具體動作不可互換）：
 「阿嬤，吃飯了。」或「Nek, waktunya makan.」→「阿媽，食飯矣喔。」（陳述句，不可改成問句）
@@ -102,7 +107,7 @@ export async function rewriteForElder(transcript, phrases, config) {
   }
   if (!config.openaiApiKey) throw new Error('尚未設定 OPENAI_API_KEY');
   const catalog = phrases.map(p => `${p.id}｜${p.labelZh}｜${p.taigiText}`).join('\n');
-  const response = await fetch(`${config.openaiBaseUrl}/v1/chat/completions`, {
+  const response = await fetchWithTimeout(`${config.openaiBaseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: { ...authHeaders(config.openaiApiKey), 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -114,7 +119,7 @@ export async function rewriteForElder(transcript, phrases, config) {
         { role: 'user', content: `看護說：${transcript}` }
       ]
     })
-  });
+  }, { timeoutMs: 30000, label: '台語改寫' });
   const payload = await (await requireOk(response, 'LLM')).json();
   const content = payload.choices?.[0]?.message?.content;
   const result = JSON.parse(content || '{}');
@@ -127,7 +132,9 @@ export async function rewriteForElder(transcript, phrases, config) {
       .replaceAll('小心', '愛注意')
       .replaceAll('紅蘿蔔', '紅菜頭')
       .replaceAll('胡蘿蔔', '紅菜頭')
-      .replaceAll('白蘿蔔', '白菜頭'),
+      .replaceAll('白蘿蔔', '白菜頭')
+      .replaceAll('回家', '轉去厝')
+      .replace(/洗澡(?!水)/gu, '洗身軀'),
     mandarinBackTranslation: String(result.mandarinBackTranslation || '').trim(),
     phraseId: result.phraseId ? String(result.phraseId) : null,
     confidence: Math.max(0, Math.min(1, Number(result.confidence || 0))),
@@ -141,17 +148,17 @@ export async function translateForCaregiver(transcript, targetLang, config) {
   if (!config.openaiApiKey) throw new Error('尚未設定 OPENAI_API_KEY');
   const names = { zh: '繁體中文', id: 'Bahasa Indonesia', vi: 'Tiếng Việt', th: 'ภาษาไทย (Thai)', en: 'English', tl: 'Filipino (Tagalog)', my: 'Burmese', km: 'Khmer', ja: 'Japanese', ko: 'Korean', ms: 'Bahasa Melayu', hi: 'Hindi', ne: 'Nepali', si: 'Sinhala', bn: 'Bengali', ur: 'Urdu' };
   const target = names[targetLang] || names.id;
-  const response = await fetch(`${config.openaiBaseUrl}/v1/chat/completions`, {
+  const response = await fetchWithTimeout(`${config.openaiBaseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: { ...authHeaders(config.openaiApiKey), 'content-type': 'application/json' },
     body: JSON.stringify({
       model: config.llmModel, temperature: 0, response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: `你是長照溝通翻譯員。輸入是台灣長輩說的台語或華語（辨識文字可能用漢字記音，如「腹肚枵」是肚子餓、「便所」是廁所、「紅菜頭」是胡蘿蔔、「白菜頭」是白蘿蔔）。先理解原意，再忠實翻成${target}，讓外籍看護聽懂。不可增刪資訊、不可把陳述句改成問句或反之、不可更改藥名劑量時間症狀。只回傳 JSON：translatedText（${target}譯文）、mandarinMeaning（華語意思）、safetyNote（需確認事項，沒有就空字串）。長輩親切稱呼要照顧語意翻、不要翻成動物：「猴仔」是長輩對小輩的親切稱呼（像「小傢伙／孩子」），不是猴子更不是狗；辨識文字若出現「糕大」「狗仔」「猴子」且語境是打招呼，多半是「猴仔」聽錯，照親切稱呼翻。「乖孫」「阿妹仔」「查某囝」同理保留親切感。例：「猴仔啊，你好」→印尼文「Halo, Nak.」越南文「Chào cháu.」英文「Hello, kiddo.」辨識不清時 translatedText 留空，不要猜。` },
+        { role: 'system', content: `你是長照溝通翻譯員。輸入是台灣長輩說的台語或華語（辨識文字可能用漢字記音，如「腹肚枵」是肚子餓、「便所」是廁所、「紅菜頭」是胡蘿蔔、「白菜頭」是白蘿蔔）。先理解原意，再忠實翻成${target}，讓外籍看護聽懂。不可增刪資訊、不可把陳述句改成問句或反之、不可更改藥名劑量時間症狀。只回傳 JSON：translatedText（${target}譯文）、mandarinMeaning（華語意思）、safetyNote（需確認事項，沒有就空字串）。長輩親切稱呼要照顧語意翻、不要翻成動物：「猴仔」是長輩對小輩的親切稱呼（像「小傢伙／孩子」），不是猴子更不是狗；辨識文字若出現「糕大」「狗仔」「猴子」且語境是打招呼，多半是「猴仔」聽錯，照親切稱呼翻。「乖孫」「阿妹仔」「查某囝」同理保留親切感。例：「猴仔啊，你好」→印尼文「Halo, Nak.」越南文「Chào cháu.」英文「Hello, kiddo.」時態不可搞錯：「準備／欲／拄欲」是還沒做（準備要做），「矣／食飽矣／好矣」才是已完成；例「我嘛準備欲食飯矣」是「我也準備吃飯了」（還沒吃），不可翻成已吃完。辨識不清時 translatedText 留空，不要猜。` },
         { role: 'user', content: `長輩說：${transcript}` }
       ]
     })
-  });
+  }, { timeoutMs: 30000, label: '翻譯' });
   const payload = await (await requireOk(response, 'LLM')).json();
   const result = JSON.parse(payload.choices?.[0]?.message?.content || '{}');
   return {

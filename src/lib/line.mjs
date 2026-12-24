@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { fetchWithTimeout, upstreamError } from './http.mjs';
 
 function u32(...values) {
   const buffer = Buffer.alloc(values.length * 4);
@@ -83,14 +84,15 @@ export function verifyLineSignature(rawBody, signature, channelSecret) {
 }
 
 async function lineFetch(url, accessToken, options = {}) {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     ...options,
     headers: {
       Authorization: `Bearer ${accessToken}`,
       ...(options.headers || {})
     }
-  });
-  if (!response.ok) throw new Error(`LINE API ${response.status}: ${await response.text()}`);
+  }, { timeoutMs: 20000, label: 'LINE' });
+  // 202 = 音檔尚未準備好，由呼叫端重試，不算錯誤。
+  if (!response.ok && response.status !== 202) throw await upstreamError(response, 'LINE');
   return response;
 }
 
@@ -119,5 +121,13 @@ export async function replyMessage(replyToken, messages, accessToken) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ replyToken, messages })
+  });
+}
+
+export async function pushMessage(userId, messages, accessToken) {
+  await lineFetch('https://api.line.me/v2/bot/message/push', accessToken, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ to: userId, messages })
   });
 }
