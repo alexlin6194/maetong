@@ -64,6 +64,8 @@ async function initialize() {
     accountLink.dataset.accountId = accountId;
     accountLink.textContent = `${t('lineAccount')} ${accountId}`;
     accountLink.href = `https://line.me/R/ti/p/${encodeURIComponent(accountId)}`;
+    const institutionLink = document.querySelector('#institutionContact');
+    if (institutionLink) institutionLink.href = accountLink.href;
   }
   if (appConfig.liffId && window.liff) {
     await window.liff.init({ liffId: appConfig.liffId }).catch(console.warn); try{ const p=await window.liff.getProfile(); window.__maetongUserId=p.userId; window.__maetongAccessToken=window.liff.getAccessToken(); }catch{} refreshPlan();
@@ -198,16 +200,172 @@ applyLang(lang);
 initialize();
 
 function authHeaders(extra={}){ return window.__maetongAccessToken ? {...extra, authorization:'Bearer '+window.__maetongAccessToken} : extra; }
-async function refreshPlan(){ try{ const r=await fetch('api/plan',{headers:authHeaders()}); const p=await r.json(); if(!r.ok){ document.querySelector('#planStatus').textContent=p.error||'請在 LINE 裡開啟'; return; } window.__maetongRole=p.role; applyRoleVisibility(p.role); document.querySelector('#planStatus').textContent=(p.plan==='family'?'家庭版':'免費版')+`｜本月已用 ${p.used}/${p.quota} 句`; }catch{} }
+async function refreshPlan(){ try{ const r=await fetch('api/plan',{headers:authHeaders()}); const p=await r.json(); if(!r.ok){ document.querySelector('#planStatus').textContent='請在 LINE 裡開啟台語嘛耶通'; return; } window.__maetongRole=p.role; applyRoleVisibility(p.role); document.querySelector('#planStatus').textContent=({family:'家庭版',plus:'家庭 Plus',trial:'試用中',free:'試用已結束'}[p.plan]||'試用已結束')+`｜已用 ${p.used}/${p.quota} 句`+(p.autoRenew?'｜自動續訂中':''); }catch{ document.querySelector('#planStatus').textContent='請在 LINE 裡開啟台語嘛耶通'; } }
 document.querySelector('#redeemButton')?.addEventListener('click', async()=>{ const code=document.querySelector('#inviteCode').value; const r=await fetch('api/redeem',{method:'POST',headers:authHeaders({'content-type':'application/json'}),body:JSON.stringify({code})}); const p=await r.json(); alert(p.ok?'綁定成功，已升級家庭版':(p.error||'綁定失敗')); refreshPlan(); });
 refreshPlan();
 
 document.querySelector('#inviteQrButton')?.addEventListener('click', async()=>{ const r=await fetch('api/invite',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:'{}'}); const d=await r.json(); const box=document.querySelector('#inviteQr'); if(!d.ok){ alert(d.error||'產生失敗'); return; } const link='https://liff.line.me/2013147366-YwkmSHsv?code='+d.code; box.innerHTML='<p>請看護用 LINE 掃描，自動綁定家庭方案（7 天內有效）</p><div id="inviteQrImg" style="width:260px;height:260px;margin:0 auto"></div><p>'+d.code+'</p>'; if(window.QRCode){ new QRCode(document.querySelector('#inviteQrImg'),{text:link,width:260,height:260}); } else { document.querySelector('#inviteQrImg').textContent=link; } });
 
 async function refreshMembers(){ const box=document.querySelector('#memberList'); if(!box||!window.__maetongUserId) return; const r=await fetch('api/members',{headers:authHeaders()}); const d=await r.json(); if(!d.members?.length){ box.innerHTML=''; return; } box.innerHTML=d.members.map(m=>'<p>已綁定看護：'+m.id+'</p><button class="secondary-button" data-unbind="'+m.memberId+'">解除綁定</button>').join(''); box.querySelectorAll('[data-unbind]').forEach(b=>b.addEventListener('click',async()=>{ if(!confirm('確定解除這位看護的家庭方案？')) return; await fetch('api/unbind',{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({memberId:b.dataset.unbind})}); alert('已解除綁定'); refreshMembers(); })); }
-setInterval(refreshMembers,3000); refreshMembers();
+setInterval(()=>{ if(!document.hidden) refreshMembers(); },30000); refreshMembers();
 
-setInterval(()=>{ if(window.__maetongUserId) refreshPlan(); },5000);
+setInterval(()=>{ if(!document.hidden && window.__maetongUserId) refreshPlan(); },30000);
 
 function applyRoleVisibility(role){ const hide = role==='caregiver' || (typeof lang!=='undefined' && lang!=='zh'); const sec=document.querySelector('#familySection'); if(sec) sec.style.display=hide?'none':''; const badge=document.querySelector('#caregiverBadge'); if(badge){ badge.hidden=!hide; badge.textContent=hide?('看護編號：'+String(window.__maetongUserId||'').slice(0,8)):''; } }
-setInterval(()=>{ if(window.__maetongRole) applyRoleVisibility(window.__maetongRole); },1000);
+// 角色顯示由 refreshPlan 更新，不再每秒輪詢。
+
+async function subscribe(tier){
+  const payerEmail=document.querySelector('#payerEmail').value.trim();
+  const carrier=document.querySelector('#invoiceCarrier').value.trim();
+  const buyer={
+    email:payerEmail,
+    carrierType:carrier?'0':'',
+    carrierNum:carrier,
+    loveCode:document.querySelector('#invoiceLoveCode').value.trim(),
+    ubn:document.querySelector('#invoiceUbn').value.trim()
+  };
+  const r=await fetch('api/subscribe',{method:'POST',headers:authHeaders({'content-type':'application/json'}),body:JSON.stringify({tier,payerEmail,buyer})});
+  const d=await r.json();
+  if(!d.ok){ alert(d.error||'建立訂閱失敗'); return; }
+  const form=document.createElement('form');
+  form.method=d.form.method; form.action=d.form.action;
+  for(const [name,value] of Object.entries(d.form.fields)){
+    const input=document.createElement('input');
+    input.type='hidden'; input.name=name; input.value=value; form.appendChild(input);
+  }
+  document.body.appendChild(form); form.submit();
+}
+document.querySelector('#subscribeFamily')?.addEventListener('click',()=>subscribe('family'));
+document.querySelector('#subscribePlus')?.addEventListener('click',()=>subscribe('plus'));
+document.querySelector('#cancelSubscription')?.addEventListener('click',async()=>{
+  if(!confirm('確定取消自動續訂？已付費期間仍可使用到到期日。')) return;
+  const r=await fetch('api/subscription/cancel',{method:'POST',headers:authHeaders({'content-type':'application/json'}),body:'{}'});
+  const d=await r.json();
+  alert(d.ok?'已取消自動續訂':(d.error||'取消失敗'));
+  refreshPlan();
+});
+
+document.querySelector('#inquirySubmit')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const result = document.querySelector('#inquiryMessageResult');
+  const value = id => document.querySelector(id).value.trim();
+  const households = value('#inquiryHouseholds');
+  button.disabled = true;
+  result.textContent = '送出中…';
+  try {
+    const r = await fetch('api/institution-inquiry', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        company: value('#inquiryCompany'),
+        ubn: value('#inquiryUbn'),
+        contact: value('#inquiryContact'),
+        phone: value('#inquiryPhone'),
+        email: value('#inquiryEmail'),
+        households: households === '' ? undefined : Number(households),
+        message: value('#inquiryMessage')
+      })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || '送出失敗，請稍後再試');
+    result.textContent = '已收到，我們會盡快聯繫您';
+    ['#inquiryCompany', '#inquiryUbn', '#inquiryContact', '#inquiryPhone',
+     '#inquiryEmail', '#inquiryHouseholds', '#inquiryMessage']
+      .forEach(id => { document.querySelector(id).value = ''; });
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// --- 伺服器翻譯紀錄與 Plus 常用句收藏 -----------------------------------
+// 最近翻譯優先讀伺服器（依方案保留期），失敗 fallback 本機紀錄。
+async function refreshServerHistory() {
+  if (!window.__maetongAccessToken) return;
+  try {
+    const r = await fetch('api/history', { headers: authHeaders() });
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.history) || !d.history.length) return;
+    elements.history.hidden = false;
+    elements.historyList.innerHTML = '';
+    d.history.slice(0, 20).forEach(item => {
+      const div = document.createElement('div');
+      div.style.cssText = 'padding:10px 0;border-bottom:1px solid #ddd';
+      const b = document.createElement('strong');
+      b.textContent = item.translatedText || '';
+      const p = document.createElement('div');
+      p.textContent = item.sourceText || '';
+      div.append(b, p);
+      elements.historyList.append(div);
+    });
+  } catch { /* fallback 本機紀錄 */ }
+}
+async function refreshFavorites() {
+  if (!window.__maetongAccessToken) return;
+  try {
+    const r = await fetch('api/favorites', { headers: authHeaders() });
+    const d = await r.json();
+    const section = document.querySelector('#favorites');
+    const list = document.querySelector('#favoriteList');
+    if (!r.ok || !d.ok || !d.favorites?.length) { if (section) section.hidden = true; return; }
+    section.hidden = false;
+    list.innerHTML = '';
+    d.favorites.forEach(fav => {
+      const div = document.createElement('div');
+      div.style.cssText = 'padding:10px 0;border-bottom:1px solid #ddd';
+      const b = document.createElement('strong');
+      b.textContent = fav.translatedText;
+      const play = document.createElement('button');
+      play.className = 'secondary-button';
+      play.type = 'button';
+      play.textContent = '播放（不扣句數）';
+      // 直接播收藏音檔，不走翻譯、不扣額度；無音檔用瀏覽器語音。
+      play.addEventListener('click', () => {
+        if (fav.audioUrl) {
+          elements.audio.src = new URL(fav.audioUrl.replace(/^\//, ''), appBase).href;
+          elements.audio.playbackRate = Number(appConfig.playbackRate || 0.82);
+          playLouder().catch(() => elements.audio.play().catch(() => {}));
+        } else {
+          speakTranslation({ translatedText: fav.translatedText, targetLang: fav.lang || 'id' });
+        }
+      });
+      const del = document.createElement('button');
+      del.className = 'secondary-button';
+      del.type = 'button';
+      del.textContent = '刪除收藏';
+      del.addEventListener('click', async () => {
+        await fetch('api/favorites', {
+          method: 'DELETE', headers: authHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({ id: fav.id })
+        });
+        refreshFavorites();
+      });
+      div.append(b, play, del);
+      list.append(div);
+    });
+  } catch { /* 非 Plus 或未登入時隱藏 */ }
+}
+document.querySelector('#favoriteButton')?.addEventListener('click', async () => {
+  if (!lastPayload) return;
+  const reverse = lastPayload.direction === 'reverse';
+  const audioPath = !reverse && lastPayload.audioUrl
+    ? new URL(lastPayload.audioUrl).pathname.replace(/^.*\/(media|recordings)\//, '/$1/')
+    : null;
+  const r = await fetch('api/favorites', {
+    method: 'POST', headers: authHeaders({ 'content-type': 'application/json' }),
+    body: JSON.stringify({
+      direction: reverse ? 'reverse' : 'elder',
+      lang: reverse ? lastPayload.targetLang : lang,
+      sourceText: lastPayload.transcript,
+      translatedText: reverse ? lastPayload.translatedText : lastPayload.taigiText,
+      audioUrl: audioPath
+    })
+  });
+  const d = await r.json().catch(() => ({}));
+  alert(d.ok ? '已收藏，播放不扣句數' : (d.error || '收藏失敗'));
+  refreshFavorites();
+});
+setInterval(() => { if(!document.hidden){ refreshServerHistory(); refreshFavorites(); } }, 60000);
+document.addEventListener('visibilitychange', () => { if(!document.hidden){ refreshPlan(); refreshMembers(); refreshServerHistory(); refreshFavorites(); } });
+setTimeout(() => { refreshServerHistory(); refreshFavorites(); }, 3000);

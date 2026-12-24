@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>台語嘛耶通管理後台</title>
+  <style>
+    body { font-family: system-ui, "Microsoft JhengHei", sans-serif; margin: 0; background: #f4f6f5; color: #1c2b26; }
+    main { max-width: 960px; margin: 0 auto; padding: 20px 16px 60px; }
+    h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
+    section { background: #fff; border-radius: 12px; padding: 16px; margin-top: 16px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; }
+    input, select, textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #c8d2cd; border-radius: 8px; font-size: 15px; }
+    button { margin-top: 12px; padding: 10px 18px; border: 0; border-radius: 8px; background: #116149; color: #fff; font-size: 15px; cursor: pointer; }
+    button.secondary { background: #e4ebe7; color: #1c2b26; }
+    button.danger { background: #b3261e; }
+    button.small { padding: 5px 10px; font-size: 13px; margin: 0 4px 0 0; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #e4ebe7; vertical-align: top; word-break: break-all; }
+    #message { white-space: pre-wrap; margin-top: 12px; font-size: 14px; }
+    .error { color: #b3261e; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>台語嘛耶通管理後台</h1><p id="appVersion" style="color:#666"></p>
+
+  <section>
+    <h2>登入</h2>
+    <div class="row">
+      <div><label for="username">管理人員帳號</label><input id="username" type="text" autocomplete="username"></div>
+      <div><label for="password">密碼</label><input id="password" type="password" autocomplete="current-password"></div>
+    </div>
+    <button id="login" type="button">帳號登入</button>
+    <label for="token">或使用管理密碼（ADMIN_TOKEN，最高權限）</label>
+    <input id="token" type="password" placeholder="輸入管理密碼">
+    <button id="saveToken" type="button" class="secondary">以管理密碼進入</button>
+    <button id="logout" type="button" class="secondary">登出</button>
+    <div id="message" role="status"></div>
+  </section>
+
+  <section id="dbStatusSection" hidden>
+    <h2>資料庫狀態</h2>
+    <button id="loadDbStatus" type="button" class="secondary">重新載入</button>
+    <div id="dbStatusBody" style="margin-top:12px;font-size:14px;line-height:1.7"></div>
+  </section>
+
+  <section id="adminUsersSection" hidden>
+    <h2>管理人員（僅 owner）</h2>
+    <div class="row">
+      <div><label for="newAdminUsername">新帳號</label><input id="newAdminUsername" type="text"></div>
+      <div><label for="newAdminPassword">密碼（至少 8 字元）</label><input id="newAdminPassword" type="password"></div>
+      <div><label for="newAdminRole">角色</label>
+        <select id="newAdminRole">
+          <option value="owner">owner（全部）</option>
+          <option value="admin">admin（營運）</option>
+          <option value="support">support（唯讀）</option>
+        </select></div>
+    </div>
+    <button id="createAdminUser" type="button">新增管理人員</button>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr><th>帳號</th><th>角色</th><th>狀態</th><th>最後登入</th><th>操作</th></tr></thead>
+      <tbody id="adminUsersBody"></tbody>
+    </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>批次產生邀請碼</h2>
+    <div class="row">
+      <div><label for="codeCount">戶數（1–200）</label><input id="codeCount" type="number" min="1" max="200" value="20"></div>
+      <div><label for="codeTier">方案</label>
+        <select id="codeTier"><option value="family">家庭版</option><option value="plus">Plus</option></select></div>
+      <div><label for="codeDays">天數</label><input id="codeDays" type="number" min="1" value="30"></div>
+      <div><label for="codeNote">備註（機構名稱）</label><input id="codeNote" type="text" placeholder="例：○○仲介"></div>
+      <div><label for="codeQuota">自訂句數（選填）</label><input id="codeQuota" type="number" min="1" max="100000" step="1" placeholder="留空用方案預設"></div>
+      <div><label for="codeCaregivers">自訂看護人數（選填）</label><input id="codeCaregivers" type="number" min="1" max="20" step="1" placeholder="留空用方案預設"></div>
+    </div>
+    <button id="createCodes" type="button">產生邀請碼</button>
+    <label for="codesOutput">產生結果（一組一戶，單次使用）</label>
+    <textarea id="codesOutput" rows="8" readonly></textarea>
+    <button id="copyCodes" type="button" class="secondary">複製全部</button>
+    <h3>已產生邀請碼</h3>
+    <div class="row">
+      <div><label for="codeStatusFilter">狀態篩選</label>
+        <select id="codeStatusFilter">
+          <option value="">全部</option>
+          <option value="未使用">未使用</option>
+          <option value="已使用">已使用</option>
+        </select></div>
+    </div>
+    <button id="loadCodes" type="button" class="secondary">重新載入清單</button>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>邀請碼</th><th>方案</th><th>天數</th><th>自訂額度</th>
+        <th>備註</th><th>產生時間</th><th>狀態</th><th>操作</th>
+      </tr></thead>
+      <tbody id="codesBody"></tbody>
+    </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>手動開通／延期</h2>
+    <div class="row">
+      <div><label for="activateUserId">userId</label><input id="activateUserId" type="text"></div>
+      <div><label for="activateTier">方案</label>
+        <select id="activateTier"><option value="family">家庭版</option><option value="plus">Plus</option></select></div>
+      <div><label for="activateDays">天數</label><input id="activateDays" type="number" min="1" value="30"></div>
+      <div><label for="activateQuota">自訂句數（選填）</label><input id="activateQuota" type="number" min="1" max="100000" step="1" placeholder="留空不變更"></div>
+      <div><label for="activateCaregivers">自訂看護人數（選填）</label><input id="activateCaregivers" type="number" min="1" max="20" step="1" placeholder="留空不變更"></div>
+    </div>
+    <button id="activate" type="button">開通／延期</button>
+  </section>
+
+  <section>
+    <h2>用戶清單</h2>
+    <button id="loadUsers" type="button">重新載入</button>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>userId</th><th>方案</th><th>身分</th><th>到期日</th><th>本月用量</th><th>綁定關係</th><th>操作</th>
+      </tr></thead>
+      <tbody id="usersBody"></tbody>
+    </table>
+    </div>
+  </section>
+  <section>
+    <h2>機構洽詢</h2>
+    <button id="loadInquiries" type="button">重新載入</button>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>時間</th><th>公司</th><th>統編</th><th>聯絡人</th><th>電話/LINE</th>
+        <th>信箱</th><th>戶數</th><th>需求說明</th><th>狀態</th><th>操作</th>
+      </tr></thead>
+      <tbody id="inquiriesBody"></tbody>
+    </table>
+    </div>
+  </section>
+  <section id="ordersSection" hidden>
+    <h2>訂單／付款</h2>
+    <button id="loadOrders" type="button">重新載入</button>
+    <button id="downloadBackup" type="button" class="secondary">下載備份（owner）</button>
+    <div style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>訂單編號</th><th>用戶</th><th>方案/金額</th><th>狀態</th>
+        <th>發票</th><th>失敗原因</th><th>建立時間</th><th>操作</th>
+      </tr></thead>
+      <tbody id="ordersBody"></tbody>
+    </table>
+    </div>
+  </section>
+</main>
+<script>
+  const base = location.pathname.replace(/\/admin(\.html)?$/, '');
+  const $ = id => document.querySelector(id);
+  const message = $('#message');
+
+  function show(text, isError) {
+    message.textContent = text;
+    message.className = isError ? 'error' : '';
+  }
+  function authHeaders() {
+    const session = sessionStorage.getItem('maetong-admin-session');
+    if (session) return { authorization: 'Bearer ' + session };
+    const adminToken = sessionStorage.getItem('maetong-admin-token');
+    return adminToken ? { 'x-admin-token': adminToken } : {};
+  }
+  async function api(path, options = {}) {
+    const r = await fetch(base + path, {
+      ...options,
+      headers: { 'content-type': 'application/json', ...authHeaders(), ...(options.headers || {}) }
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || ('請求失敗（' + r.status + '）'));
+    return data;
+  }
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+  function optionalNumber(id) {
+    const value = $(id).value.trim();
+    return value === '' ? undefined : Number(value);
+  }
+  function formatDate(ms) {
+    return ms ? new Date(ms).toLocaleString('zh-TW') : '—';
+  }
+
+  async function loadUsers() {
+    const data = await api('/api/admin/users');
+    window.__adminUsers = Object.fromEntries(data.users.map(u => [u.userId, u]));
+    const owners = data.users.filter(u => !u.boundBy);
+    const ordered = [];
+    for (const owner of owners) {
+      ordered.push(owner);
+      ordered.push(...data.users.filter(u => u.boundBy === owner.userId));
+    }
+    ordered.push(...data.users.filter(u => u.boundBy && !owners.some(o => o.userId === u.boundBy)));
+    $('#usersBody').innerHTML = ordered.map(u => '<tr' + (u.boundBy ? ' style="background:#f4f8f5;color:#555"' : '') + '>'
+      + '<td>' + (u.boundBy ? '↳ ' : '') + escapeHtml(u.userId) + '</td>'
+      + '<td>' + escapeHtml(u.tier || u.plan || '—')
+      + ((u.customQuota != null || u.customCaregivers != null)
+          ? '<br>自訂：' + escapeHtml([
+              u.customQuota != null ? u.customQuota + ' 句' : null,
+              u.customCaregivers != null ? u.customCaregivers + ' 位看護' : null
+            ].filter(Boolean).join('／'))
+          : '') + '</td>'
+      + '<td>' + (u.boundBy ? '看護（綁定）' : '家長（付費）') + '</td>'
+      + '<td>' + escapeHtml(formatDate(u.expiresAt)) + '</td>'
+      + '<td>' + escapeHtml(u.used) + '</td>'
+      + '<td>' + escapeHtml(u.boundBy ? '被 ' + u.boundBy + ' 綁定'
+          : (u.caregivers.length ? '看護：' + u.caregivers.join(', ') : '—')) + '</td>'
+      + '<td><button type="button" class="small" data-activate="' + escapeHtml(u.userId) + '">延期</button>'
+      + '<button type="button" class="small danger" data-disable="' + escapeHtml(u.userId) + '">停用</button></td>'
+      + '</tr>').join('');
+    show('已載入 ' + data.users.length + ' 位用戶。');
+  }
+
+  async function loadCodes() {
+    const data = await api('/api/admin/codes');
+    const filter = $('#codeStatusFilter').value;
+    const codes = filter ? data.codes.filter(c => c.status === filter) : data.codes;
+    const canDelete = ['owner', 'admin'].includes(window.__adminRole);
+    $('#codesBody').innerHTML = codes.map(c => '<tr>'
+      + '<td>' + escapeHtml(c.code) + '</td>'
+      + '<td>' + escapeHtml(c.tier === 'plus' ? 'Plus' : c.tier === 'family' ? '家庭版' : (c.tier || '—')) + '</td>'
+      + '<td>' + escapeHtml(c.days ?? '—') + '</td>'
+      + '<td>' + escapeHtml([
+          c.quota != null ? c.quota + ' 句' : null,
+          c.caregivers != null ? c.caregivers + ' 位看護' : null
+        ].filter(Boolean).join('／') || '—') + '</td>'
+      + '<td>' + escapeHtml(c.note || '—') + '</td>'
+      + '<td>' + escapeHtml(formatDate(c.createdAt)) + '</td>'
+      + '<td>' + escapeHtml(c.status)
+      + (c.status === '已使用'
+          ? '<br>' + escapeHtml(c.usedBy ? '…' + String(c.usedBy).slice(-6) : '—')
+            + '<br>' + escapeHtml(formatDate(c.usedAt))
+          : '') + '</td>'
+      + '<td>' + (canDelete && c.status === '未使用'
+          ? '<button type="button" class="small danger" data-delete-code="' + escapeHtml(c.code) + '">刪除</button>'
+          : '—') + '</td>'
+      + '</tr>').join('')
+      || '<tr><td colspan="8">尚無邀請碼</td></tr>';
+  }
+
+  async function loadDbStatus() {
+    const data = await api('/api/admin/db-status');
+    const d = data.db || {};
+    const yesNo = value => value ? '是' : '否';
+    $('#dbStatusBody').innerHTML =
+      '<div>已設定（DB_NAME/DB_USER/DB_PASSWORD 齊全）：' + yesNo(d.configured) + '</div>'
+      + '<div>已連線：' + yesNo(d.connected) + '</div>'
+      + '<div>主機／資料庫／使用者：' + escapeHtml([d.host, d.name, d.user].filter(Boolean).join(' / ') || '—') + '</div>'
+      + '<div>資料表：' + escapeHtml((d.tables || []).join(', ') || '（無）') + '</div>'
+      + '<div>最後錯誤：' + escapeHtml(d.lastError || '—') + '</div>'
+      + '<div>最後寫入：' + escapeHtml(formatDate(d.lastWriteAt))
+      + (d.lastWriteError ? '（寫入錯誤：' + escapeHtml(d.lastWriteError) + '）' : '') + '</div>';
+  }
+
+
+  async function loadOrders() {
+    const data = await api('/api/admin/orders');
+    $('#ordersBody').innerHTML = data.orders.map(o => {
+      const invoices = (o.auths || []).map(a =>
+        escapeHtml(a.invoiceStatus || '—') + (a.invoiceNumber ? '（' + escapeHtml(a.invoiceNumber) + '）' : '')
+        + (a.invoiceError ? '<br>' + escapeHtml(a.invoiceError) : '')).join('<br>') || '—';
+      const failure = o.lastFailure
+        ? escapeHtml(o.lastFailure.status || '') + ' ' + escapeHtml(o.lastFailure.message || '')
+          + '<br>' + escapeHtml(formatDate(o.lastFailure.at))
+          + (o.lastFailure.notifiedAt ? '<br>已通知付款人' : '')
+        : '—';
+      return '<tr>'
+        + '<td>' + escapeHtml(o.merOrderNo) + '</td>'
+        + '<td>' + escapeHtml(o.userId || '—') + '<br>' + escapeHtml(o.payerEmail || '') + '</td>'
+        + '<td>' + escapeHtml(o.tier || '—') + '／NT$' + escapeHtml(o.amount ?? '—') + '</td>'
+        + '<td>' + escapeHtml(o.status || '—') + (o.handledAt ? '<br>已處理 ' + escapeHtml(formatDate(o.handledAt)) : '') + '</td>'
+        + '<td>' + invoices + '</td>'
+        + '<td>' + failure + '</td>'
+        + '<td>' + escapeHtml(formatDate(o.createdAt)) + '</td>'
+        + '<td><button type="button" class="small" data-order-handled="' + escapeHtml(o.merOrderNo) + '">標記已處理</button>'
+        + '<button type="button" class="small" data-order-retry="' + escapeHtml(o.merOrderNo) + '">重試開票</button>'
+        + (o.status === 'active'
+          ? '<button type="button" class="small" data-order-cancel="' + escapeHtml(o.merOrderNo) + '">同步取消</button>'
+          : '')
+        + '</td>'
+        + '</tr>';
+    }).join('') || '<tr><td colspan="8">尚無訂單</td></tr>';
+    document.querySelectorAll('[data-order-handled]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api('/api/admin/orders/update', { method: 'POST', body: JSON.stringify({ merOrderNo: btn.dataset.orderHandled }) });
+          show('已標記處理。'); await loadOrders();
+        } catch (e) { show(e.message, true); }
+      });
+    });
+    document.querySelectorAll('[data-order-retry]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api('/api/admin/orders/retry-invoice', { method: 'POST', body: JSON.stringify({ merOrderNo: btn.dataset.orderRetry }) });
+          show('發票已開立。'); await loadOrders();
+        } catch (e) { show(e.message, true); }
+      });
+    });
+    document.querySelectorAll('[data-order-cancel]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('確定把這筆訂單同步為已取消？只用於藍新委託已終止、但本地狀態未同步時；不會呼叫藍新，已付費期間仍可用到到期日。')) return;
+        try {
+          await api('/api/admin/orders/mark-cancelled', { method: 'POST', body: JSON.stringify({ merOrderNo: btn.dataset.orderCancel }) });
+          show('已同步取消。'); await loadOrders();
+        } catch (e) { show(e.message, true); }
+      });
+    });
+  }
+  $('#loadOrders')?.addEventListener('click', () => loadOrders().catch(e => show(e.message, true)));
+  $('#downloadBackup')?.addEventListener('click', async () => {
+    try {
+      const r = await fetch(base + '/api/admin/backup', { headers: authHeaders() });
+      if (!r.ok) throw new Error('備份下載失敗（' + r.status + '，僅 owner 可下載）');
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'maetong-backup-' + new Date().toISOString().slice(0, 10).replaceAll('-', '') + '.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      show('備份已下載。');
+    } catch (e) { show(e.message, true); }
+  });
+
+  async function afterLogin() {
+    const me = await api('/api/admin/me');
+    $('#adminUsersSection').hidden = me.role !== 'owner';
+    $('#dbStatusSection').hidden = !['owner', 'admin'].includes(me.role);
+    $('#ordersSection').hidden = !['owner', 'admin'].includes(me.role);
+    $('#appVersion').textContent = me.version ? '版本 ' + me.version : '';
+    window.__adminRole = me.role;
+    if (me.role === 'owner') await loadAdminUsers();
+    if (['owner', 'admin'].includes(me.role)) { await loadDbStatus(); await loadOrders(); }
+    await loadCodes();
+    await loadInquiries();
+    await loadUsers();
+    show('已登入（' + (me.username || '管理密碼') + '，' + me.role + '）。');
+  }
+  $('#login').addEventListener('click', async () => {
+    try {
+      const r = await fetch(base + '/api/admin/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: $('#username').value.trim(), password: $('#password').value })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || '登入失敗');
+      sessionStorage.removeItem('maetong-admin-token');
+      sessionStorage.setItem('maetong-admin-session', data.token);
+      $('#password').value = '';
+      await afterLogin();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#saveToken').addEventListener('click', async () => {
+    sessionStorage.removeItem('maetong-admin-session');
+    sessionStorage.setItem('maetong-admin-token', $('#token').value.trim());
+    try { await afterLogin(); } catch (e) { show(e.message, true); }
+  });
+  $('#logout').addEventListener('click', async () => {
+    try { await api('/api/admin/logout', { method: 'POST', body: '{}' }); } catch {}
+    sessionStorage.removeItem('maetong-admin-session');
+    sessionStorage.removeItem('maetong-admin-token');
+    $('#token').value = '';
+    $('#adminUsersSection').hidden = true;
+    $('#dbStatusSection').hidden = true;
+    show('已登出。');
+  });
+
+  async function loadAdminUsers() {
+    const data = await api('/api/admin/admin-users');
+    $('#adminUsersBody').innerHTML = data.adminUsers.map(u => '<tr>'
+      + '<td>' + escapeHtml(u.username) + '</td>'
+      + '<td>' + (u.boundBy ? '看護（綁定）' : '家長（付費）') + '</td>'
+      + '<td>' + (u.enabled ? '啟用' : '停用') + '</td>'
+      + '<td>' + escapeHtml(formatDate(u.lastLoginAt)) + '</td>'
+      + '<td><button type="button" class="small" data-role="' + escapeHtml(u.username) + '">改角色</button>'
+      + '<button type="button" class="small" data-reset="' + escapeHtml(u.username) + '">重設密碼</button>'
+      + '<button type="button" class="small danger" data-toggle="' + escapeHtml(u.username)
+      + '" data-enabled="' + (u.enabled ? '0' : '1') + '">' + (u.enabled ? '停用' : '啟用') + '</button></td>'
+      + '</tr>').join('');
+  }
+  $('#createAdminUser').addEventListener('click', async () => {
+    try {
+      await api('/api/admin/admin-users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('#newAdminUsername').value.trim(),
+          password: $('#newAdminPassword').value,
+          role: $('#newAdminRole').value
+        })
+      });
+      $('#newAdminPassword').value = '';
+      show('已新增管理人員。');
+      await loadAdminUsers();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#adminUsersBody').addEventListener('click', async event => {
+    const roleUser = event.target.dataset?.role;
+    const resetUser = event.target.dataset?.reset;
+    const toggleUser = event.target.dataset?.toggle;
+    try {
+      if (roleUser) {
+        const role = prompt('輸入新角色（owner / admin / support）');
+        if (!role) return;
+        await api('/api/admin/admin-users/update', {
+          method: 'POST', body: JSON.stringify({ username: roleUser, role: role.trim() })
+        });
+      } else if (resetUser) {
+        const password = prompt('輸入新密碼（至少 8 字元）');
+        if (!password) return;
+        await api('/api/admin/admin-users/update', {
+          method: 'POST', body: JSON.stringify({ username: resetUser, password })
+        });
+      } else if (toggleUser) {
+        await api('/api/admin/admin-users/update', {
+          method: 'POST',
+          body: JSON.stringify({ username: toggleUser, enabled: event.target.dataset.enabled === '1' })
+        });
+      } else return;
+      show('已更新管理人員。');
+      await loadAdminUsers();
+    } catch (e) { show(e.message, true); }
+  });
+
+  async function loadInquiries() {
+    const data = await api('/api/admin/inquiries');
+    const canUpdate = ['owner', 'admin'].includes(window.__adminRole);
+    $('#inquiriesBody').innerHTML = data.inquiries.map(q => '<tr>'
+      + '<td>' + escapeHtml(formatDate(q.createdAt)) + '</td>'
+      + '<td>' + escapeHtml(q.company) + '</td>'
+      + '<td>' + escapeHtml(q.ubn || '—') + '</td>'
+      + '<td>' + escapeHtml(q.contact) + '</td>'
+      + '<td>' + escapeHtml(q.phone) + '</td>'
+      + '<td>' + escapeHtml(q.email || '—') + '</td>'
+      + '<td>' + escapeHtml(q.households ?? '—') + '</td>'
+      + '<td>' + escapeHtml(q.message || '—') + '</td>'
+      + '<td>' + (q.status === 'done'
+          ? '已處理' + (q.handledBy ? '<br>' + escapeHtml(q.handledBy) : '')
+          : '未處理') + '</td>'
+      + '<td>' + (canUpdate
+          ? '<button type="button" class="small" data-inquiry="' + escapeHtml(q.id)
+            + '" data-status="' + (q.status === 'done' ? 'new' : 'done') + '">'
+            + (q.status === 'done' ? '恢復未處理' : '標記已處理') + '</button>'
+          : '—') + '</td>'
+      + '</tr>').join('');
+  }
+  $('#loadDbStatus').addEventListener('click', async () => {
+    try { await loadDbStatus(); show('已載入資料庫狀態。'); } catch (e) { show(e.message, true); }
+  });
+  $('#loadInquiries').addEventListener('click', async () => {
+    try { await loadInquiries(); show('已載入機構洽詢。'); } catch (e) { show(e.message, true); }
+  });
+  $('#inquiriesBody').addEventListener('click', async event => {
+    const id = event.target.dataset?.inquiry;
+    if (!id) return;
+    try {
+      await api('/api/admin/inquiries/update', {
+        method: 'POST',
+        body: JSON.stringify({ id, status: event.target.dataset.status })
+      });
+      show('已更新洽詢狀態。');
+      await loadInquiries();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#loadUsers').addEventListener('click', async () => {
+    try { await loadUsers(); } catch (e) { show(e.message, true); }
+  });
+  $('#createCodes').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/admin/codes', {
+        method: 'POST',
+        body: JSON.stringify({
+          count: Number($('#codeCount').value),
+          tier: $('#codeTier').value,
+          days: Number($('#codeDays').value),
+          note: $('#codeNote').value,
+          quota: optionalNumber('#codeQuota'),
+          caregivers: optionalNumber('#codeCaregivers')
+        })
+      });
+      $('#codesOutput').value = data.codes.map(c => c.code).join('\n');
+      show('已產生 ' + data.codes.length + ' 組邀請碼。');
+      await loadCodes();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#loadCodes').addEventListener('click', async () => {
+    try { await loadCodes(); show('已載入邀請碼清單。'); } catch (e) { show(e.message, true); }
+  });
+  $('#codeStatusFilter').addEventListener('change', async () => {
+    try { await loadCodes(); } catch (e) { show(e.message, true); }
+  });
+  $('#codesBody').addEventListener('click', async event => {
+    const code = event.target.dataset?.deleteCode;
+    if (!code) return;
+    if (!confirm('確定要刪除邀請碼 ' + code + ' 嗎？刪除後無法復原。')) return;
+    try {
+      await api('/api/admin/codes/delete', {
+        method: 'POST',
+        body: JSON.stringify({ code })
+      });
+      show('已刪除邀請碼 ' + code + '。');
+      await loadCodes();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#copyCodes').addEventListener('click', async () => {
+    await navigator.clipboard.writeText($('#codesOutput').value).catch(() => {});
+    show('已複製邀請碼。');
+  });
+  $('#activate').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/admin/activate', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: $('#activateUserId').value.trim(),
+          tier: $('#activateTier').value,
+          days: Number($('#activateDays').value),
+          quota: optionalNumber('#activateQuota'),
+          caregivers: optionalNumber('#activateCaregivers')
+        })
+      });
+      show('已開通，到期日：' + formatDate(data.expiresAt));
+      await loadUsers();
+    } catch (e) { show(e.message, true); }
+  });
+  $('#usersBody').addEventListener('click', async event => {
+    const activateId = event.target.dataset?.activate;
+    const disableId = event.target.dataset?.disable;
+    try {
+      if (activateId) {
+        const user = (window.__adminUsers || {})[activateId] || {};
+        const tier = user.tier === 'plus' ? 'plus' : 'family';
+        const boundCount = (user.caregivers || []).length;
+        const syncNote = boundCount ? '，底下 ' + boundCount + ' 位看護會一起延期' : (user.boundBy ? '（看護，只延他自己）' : '');
+        const input = prompt('要幫 ' + activateId + ' 延期幾天？（方案：' + (tier === 'plus' ? 'Plus' : '家庭版') + syncNote + '）', '30');
+        if (input === null) return;
+        const days = Number(input);
+        if (!Number.isInteger(days) || days < 1) { show('天數請輸入正整數。', true); return; }
+        const data = await api('/api/admin/activate', {
+          method: 'POST',
+          body: JSON.stringify({ userId: activateId, tier, days })
+        });
+        show('已延期 ' + days + ' 天，新到期日：' + formatDate(data.expiresAt));
+        await loadUsers();
+      } else if (disableId && confirm('確定停用 ' + disableId + '？')) {
+        await api('/api/admin/disable', { method: 'POST', body: JSON.stringify({ userId: disableId }) });
+        show('已停用 ' + disableId + '。');
+        await loadUsers();
+      }
+    } catch (e) { show(e.message, true); }
+  });
+
+  if (sessionStorage.getItem('maetong-admin-session') || sessionStorage.getItem('maetong-admin-token')) {
+    afterLogin().catch(e => show(e.message, true));
+  }
+</script>
+</body>
+</html>
